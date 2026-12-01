@@ -1,3 +1,32 @@
+# Depth-guided Gaussian initialization on nuScenes
+
+This research fork tests whether scene-dependent starting centers improve 3D semantic occupancy prediction in the original GaussianFormer. The learned arm starts from a shared trainable table. The depth-guided arm estimates metric depth from six nuScenes cameras with frozen Depth Anything V2 Small, then back-projects and samples the initial 3D centers in the keyframe LiDAR frame.
+
+## Results
+
+Both arms use 12,800 centers, seed 42, and one epoch over the same 28,130 training frames. We score both final checkpoints on all 6,019 nuScenes validation frames using SurroundOcc labels.
+
+| Initialization | Semantic mIoU | Occupancy IoU | Refined occupied-voxel hit rate | Median inference on one A40 |
+| --- | ---: | ---: | ---: | ---: |
+| Learned | **12.83%** | **22.44%** | 13.65% | 0.690 s |
+| Depth-guided | 6.02% | 16.67% | **36.68%** | 3.343 s |
+
+Depth guidance increased the occupied-voxel hit rate after refinement. Semantic mIoU fell by **6.80 percentage points** and occupancy IoU by **5.77 points**. The depth-guided latency includes fresh depth estimation. The 38,400-center comparison used a shorter pilot schedule.
+
+![Paired changes in semantic mIoU and occupancy IoU, with 95% scene-bootstrap intervals](https://raw.githubusercontent.com/MuERsese/GaussianFormer/nuscenes-depth-init-study/docs/study/figures/paired_accuracy.png)
+
+## Study code and artifacts
+
+```bash
+git clone --branch nuscenes-depth-init-study https://github.com/MuERsese/GaussianFormer.git
+```
+
+- [Study report and figures](https://github.com/MuERsese/GaussianFormer/blob/nuscenes-depth-init-study/docs/study/README.md)
+- [Reproduction instructions](https://github.com/MuERsese/GaussianFormer/blob/nuscenes-depth-init-study/docs/study/REPRODUCE.md)
+- [Aggregate metrics and provenance](https://github.com/MuERsese/GaussianFormer/blob/nuscenes-depth-init-study/docs/study/results.json)
+
+## Upstream GaussianFormer
+
 <!-- # Towards building an object-centric autonomous driving system based on Gaussians -->
 ![logo](./assets/logo.png)
 
