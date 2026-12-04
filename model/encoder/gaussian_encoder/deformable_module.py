@@ -104,6 +104,7 @@ class DeformableFeatureAggregation(BaseModule):
         use_deformable_func=False,
         use_camera_embed=False,
         residual_mode="add",
+        attention_normalization="visible",
     ):
         super(DeformableFeatureAggregation, self).__init__()
         if embed_dims % num_groups != 0:
@@ -120,6 +121,9 @@ class DeformableFeatureAggregation(BaseModule):
         assert self.use_deformable_func
         self.attn_drop = attn_drop
         self.residual_mode = residual_mode
+        if attention_normalization not in ('visible', 'all'):
+            raise ValueError('Attention normalization must be visible or all')
+        self.attention_normalization = attention_normalization
         self.proj_drop = nn.Dropout(proj_drop)
         kps_generator["embed_dims"] = embed_dims
         self.kps_generator = build_from_cfg(kps_generator, MODELS)
@@ -187,41 +191,28 @@ class DeformableFeatureAggregation(BaseModule):
                         self.num_groups,
                     )
                 )
-                weight_mask = (
-                    weight_mask.permute(0, 1, 4, 2, 3, 5)
-                    .contiguous()
-                    .reshape(
-                        bs,
-                        num_anchor,
-                        self.num_pts,
-                        self.num_cams,
-                        self.num_levels,
-                        self.num_groups,
-                    )
-                )
                 points_2d, mask = self.project_points(
                     temp_key_points,
                     temp_metas["projection_mat"],
                     temp_metas.get("image_wh"),
+                    with_mask=weight_mask is not None,
                 )
                 points_2d = points_2d.permute(0, 2, 3, 1, 4).reshape(
                     bs, num_anchor * self.num_pts, self.num_cams, 2)
-                mask = mask.permute(0, 2, 3, 1)
-                mask = mask[..., None, None] & weight_mask
-                all_miss = mask.sum(dim=[2, 3, 4], keepdim=True) == 0
-                all_miss = all_miss.expand(-1, -1, self.num_pts, self.num_cams, self.num_levels, -1)
-                weights[~mask] = - torch.inf
-                weights[all_miss] = 0.
-                weights = weights.flatten(2, 4).softmax(dim=-2).reshape(
-                    bs,
-                    num_anchor * self.num_pts,
-                    self.num_cams,
-                    self.num_levels,
-                    self.num_groups)
-                # weights_clone = weights.detach().clone()
-                # weights_clone[~all_miss.flatten(1, 2)] = 0.
-                # weights = weights - weights_clone
-                weights = weights * (1 - all_miss.flatten(1, 2).float())
+                if weight_mask is not None:
+                    weight_mask = weight_mask.permute(0, 1, 4, 2, 3, 5)
+                    mask = mask.permute(0, 2, 3, 1)[..., None, None] & weight_mask
+                    all_miss = mask.sum(dim=[2, 3, 4], keepdim=True) == 0
+                    all_miss = all_miss.expand(-1, -1, self.num_pts, self.num_cams, self.num_levels, -1)
+                    weights[~mask] = -torch.inf
+                    weights[all_miss] = 0.
+                    weights = weights.flatten(2, 4).softmax(dim=-2)
+                    weights = weights.reshape(bs, num_anchor * self.num_pts, self.num_cams,
+                                              self.num_levels, self.num_groups)
+                    weights = weights * (1 - all_miss.flatten(1, 2).float())
+                else:
+                    weights = weights.reshape(bs, num_anchor * self.num_pts, self.num_cams,
+                                              self.num_levels, self.num_groups)
 
                 temp_features_next = DAF.apply(
                     *temp_feature_maps, points_2d, weights
@@ -257,27 +248,17 @@ class DeformableFeatureAggregation(BaseModule):
                 )
             )
             feature = feature[:, :, None] + camera_embed[:, None]
-        weights = (
-            self.weights_fc(feature)
-            .reshape(bs, num_anchor, -1, self.num_groups)
-            # .softmax(dim=-2)
-            .reshape(
-                bs,
-                num_anchor,
-                self.num_cams,
-                self.num_levels,
-                self.num_pts,
-                self.num_groups,
-            )
-        )
+        weights = self.weights_fc(feature).reshape(bs, num_anchor, -1, self.num_groups)
+        shape = (bs, num_anchor, self.num_cams, self.num_levels, self.num_pts, self.num_groups)
+        if self.attention_normalization == 'all':
+            weights = weights.softmax(dim=-2).reshape(shape)
+            if self.training and self.attn_drop > 0:
+                mask = torch.rand(bs, num_anchor, self.num_cams, 1, self.num_pts, 1)
+                mask = mask.to(device=weights.device, dtype=weights.dtype)
+                weights = ((mask > self.attn_drop) * weights) / (1 - self.attn_drop)
+            return weights, None
+        weights = weights.reshape(shape)
         if self.training and self.attn_drop > 0:
-            # mask = torch.rand(
-            #     bs, num_anchor, self.num_cams, 1, self.num_pts, 1
-            # )
-            # mask = mask.to(device=weights.device, dtype=weights.dtype)
-            # weights = ((mask > self.attn_drop) * weights) / (
-            #     1 - self.attn_drop
-            # )
             mask = torch.rand_like(weights)
             mask = mask > self.attn_drop
         else:
@@ -285,7 +266,7 @@ class DeformableFeatureAggregation(BaseModule):
         return weights, mask
 
     @staticmethod
-    def project_points(key_points, projection_mat, image_wh=None):
+    def project_points(key_points, projection_mat, image_wh=None, with_mask=True):
         bs, num_anchor, num_pts = key_points.shape[:3]
 
         pts_extend = torch.cat(
@@ -300,6 +281,8 @@ class DeformableFeatureAggregation(BaseModule):
         )
         if image_wh is not None:
             points_2d = points_2d / image_wh[:, :, None, None]
+        if not with_mask:
+            return points_2d, None
         mask = (depth > 1e-5) & (points_2d[..., 0] > 0) & (points_2d[..., 0] < 1) & \
                                 (points_2d[..., 1] > 0) & (points_2d[..., 1] < 1)
         return points_2d, mask

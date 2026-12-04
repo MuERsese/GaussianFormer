@@ -1,7 +1,12 @@
 # ================== data ========================
-data_root = "data/nuscenes/"
-anno_root = "data/nuscenes_cam/"
-occ_path = "data/surroundocc/samples"
+import os.path as osp
+
+data_dir = "../../../../aoboguo/data"
+if not osp.isdir(data_dir):
+    data_dir = "data"
+data_root = f"{data_dir}/nuscenes/"
+anno_root = f"{data_dir}/nuscenes_cam/"
+occ_path = f"{data_dir}/surroundocc/samples"
 input_shape = (704, 256)
 batch_size = 1
 

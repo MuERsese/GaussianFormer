@@ -4,26 +4,26 @@ This research fork tests whether scene-dependent starting centers improve 3D sem
 
 ## Results
 
-Both arms use 12,800 centers, seed 42, and one epoch over the same 28,130 training frames. We score both final checkpoints on all 6,019 nuScenes validation frames using SurroundOcc labels.
+At each count, both arms use seed 42 and one epoch over the same 28,130 training frames. We score the final checkpoints on all 6,019 nuScenes validation frames using SurroundOcc labels.
 
-| Initialization | Semantic mIoU | Occupancy IoU | Refined occupied-voxel hit rate | Median inference on one A40 |
-| --- | ---: | ---: | ---: | ---: |
-| Learned | **12.83%** | **22.44%** | 13.65% | 0.690 s |
-| Depth-guided | 6.02% | 16.67% | **36.68%** | 3.343 s |
+| Centers | Initialization | Semantic mIoU | Occupancy IoU | Final center hit rate | Mean final nearest occupied voxel distance |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 12,800 | Learned | 12.83% | 22.44% | 13.65% | 4.65 m |
+| 12,800 | Depth-guided | 6.02% | 16.67% | **36.68%** | **1.59 m** |
+| 38,400 | Learned | 14.84% | 24.28% | 10.17% | 5.50 m |
+| 38,400 | Depth-guided | 7.33% | 17.37% | **37.14%** | **1.64 m** |
 
-Depth guidance increased the occupied-voxel hit rate after refinement. Semantic mIoU fell by **6.80 percentage points** and occupancy IoU by **5.77 points**. The depth-guided latency includes fresh depth estimation. The 38,400-center comparison used a shorter pilot schedule.
-
-![Paired changes in semantic mIoU and occupancy IoU, with 95% scene-bootstrap intervals](https://raw.githubusercontent.com/MuERsese/GaussianFormer/nuscenes-depth-init-study/docs/study/figures/paired_accuracy.png)
+Depth guidance improved center placement at both counts. At 38,400 centers, the final occupied-voxel hit rate rose by **26.97 percentage points**. Final-map occupancy precision was 51.74% with learned initialization and 45.06% with depth guidance. Both IoU metrics also decreased with depth guidance at both counts.
 
 ## Study code and artifacts
 
 ```bash
-git clone --branch nuscenes-depth-init-study https://github.com/MuERsese/GaussianFormer.git
+git clone --branch main https://github.com/MuERsese/GaussianFormer.git
 ```
 
-- [Study report and figures](https://github.com/MuERsese/GaussianFormer/blob/nuscenes-depth-init-study/docs/study/README.md)
-- [Reproduction instructions](https://github.com/MuERsese/GaussianFormer/blob/nuscenes-depth-init-study/docs/study/REPRODUCE.md)
-- [Aggregate metrics and provenance](https://github.com/MuERsese/GaussianFormer/blob/nuscenes-depth-init-study/docs/study/results.json)
+- [Study report and figures](docs/study/README.md)
+- [Reproduction instructions](docs/study/REPRODUCE.md)
+- [Aggregate metrics and provenance](docs/study/results.json)
 
 ## Upstream GaussianFormer
 

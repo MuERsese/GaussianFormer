@@ -18,6 +18,8 @@ class SparseConv3D(BaseModule):
         use_out_proj=False,
         kernel_size=5,
         use_multi_layer=False,
+        average_duplicates=False,
+        legacy_sparse_grid=False,
         init_cfg=None,
         **kwargs,
     ):
@@ -49,6 +51,8 @@ class SparseConv3D(BaseModule):
         self.get_xyz = partial(cartesian, pc_range=pc_range, use_sigmoid=(xyz_activation=="sigmoid"))
         self.register_buffer('pc_range', torch.tensor(pc_range, dtype=torch.float))
         self.register_buffer('grid_size', torch.tensor(grid_size, dtype=torch.float))
+        self.average_duplicates = average_duplicates
+        self.legacy_sparse_grid = legacy_sparse_grid
 
     def forward(self, instance_feature, anchor):
         # anchor: b, g, 11
@@ -59,25 +63,35 @@ class SparseConv3D(BaseModule):
         anchor_xyz = anchor[..., :3]
         anchor_xyz = self.get_xyz(anchor_xyz).flatten(0, 1) 
 
-        # indices = anchor_xyz - anchor_xyz.min(0, keepdim=True)[0]
-        indices = anchor_xyz - self.pc_range[None, :3]
+        origin = anchor_xyz.min(0, keepdim=True)[0] if self.legacy_sparse_grid else self.pc_range[None, :3]
+        indices = anchor_xyz - origin
         indices = indices / self.grid_size[None, :] # bg, 3
         indices = indices.to(torch.int32)
         batched_indices = torch.cat([
             torch.arange(bs, device=indices.device, dtype=torch.int32).reshape(
             bs, 1, 1).expand(-1, g, -1).flatten(0, 1), indices], dim=-1)
         
-        # spatial_shape = indices.max(0)[0]
-        spatial_shape = (self.pc_range[3:] - self.pc_range[:3]) / self.grid_size
-        spatial_shape = spatial_shape.to(torch.int32)
+        if self.legacy_sparse_grid:
+            # Published checkpoints used the occupied extent of this grid.
+            spatial_shape = indices.max(0)[0]
+        else:
+            spatial_shape = ((self.pc_range[3:] - self.pc_range[:3]) / self.grid_size).to(torch.int32)
+
+        features = instance_feature.flatten(0, 1)
+        if self.average_duplicates:
+            batched_indices, inverse, counts = torch.unique(
+                batched_indices, dim=0, return_inverse=True, return_counts=True)
+            summed = features.new_zeros((len(batched_indices), features.shape[1]))
+            features = summed.index_add(0, inverse, features) / counts[:, None]
 
         input = spconv.SparseConvTensor(
-            instance_feature.flatten(0, 1), # bg, c
+            features,
             indices=batched_indices, # bg, 4
             spatial_shape=spatial_shape,
             batch_size=bs)
 
         output = self.layer(input)
-        output = output.features.unflatten(0, (bs, g))
+        features = output.features[inverse] if self.average_duplicates else output.features
+        output = features.unflatten(0, (bs, g))
 
         return self.output_proj(output)
